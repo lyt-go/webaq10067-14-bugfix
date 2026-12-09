@@ -1,3 +1,20 @@
 <!doctype html>
-<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>现场路线图册</title></head>
-<body><nav><a href="/">返回工作台</a></nav><main><h1>现场路线图册</h1><p>北岭步道 · 三段观察路线</p><button id="open">查看沿线剖面</button><section id="profile" aria-live="polite"></section></main><script type="module" src="./desk.js"></script></body></html>
+<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>现场路线图册</title>
+<style>
+  body { font-family: "PingFang SC", "Microsoft YaHei", sans-serif; background: #f6f8fb; color: #1f2937; margin: 0; }
+  nav { padding: 12px 20px; background: #101828; }
+  nav a { color: #cbd5e1; text-decoration: none; font-size: 14px; }
+  main { max-width: 860px; margin: 24px auto; padding: 0 20px; }
+  h1 { font-size: 24px; margin: 0 0 6px; }
+  main > p { color: #64748b; margin: 0 0 16px; }
+  #open { border: 1px solid #1f6feb; background: #1f6feb; color: #fff; border-radius: 6px; padding: 8px 16px; font-size: 14px; cursor: pointer; }
+  #profile { margin-top: 18px; background: #fff; border: 1px solid #d8dee6; border-radius: 10px; padding: 14px 18px; }
+  #profile ol { margin: 0; padding-left: 22px; }
+  #profile li { padding: 6px 0; font-size: 15px; }
+  .atlas-round-badge { margin-top: 14px; padding: 12px 14px; background: #eef6f0; border: 1px solid #b9d6c2; border-radius: 8px; font-size: 14px; line-height: 1.8; }
+  .atlas-round-badge strong[data-testid="atlas-round-id"] { font-family: ui-monospace, Menlo, monospace; color: #163e32; font-size: 15px; }
+  .atlas-round-meta { color: #50665e; font-size: 12px; margin-left: 8px; }
+  .atlas-round-badge a { color: #1f6feb; }
+</style>
+</head>
+<body><nav><a href="/">返回工作台</a></nav><main><h1>现场路线图册</h1><p>北岭步道 · 三段观察路线</p><button id="open" data-testid="atlas-open" type="button">查看沿线剖面</button><section id="profile" aria-live="polite"></section><div id="atlas-round-slot" data-testid="atlas-round-slot"></div></main><script type="module" src="./desk.js"></script></body></html>

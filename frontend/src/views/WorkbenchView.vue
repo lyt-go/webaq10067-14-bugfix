@@ -9,6 +9,15 @@
         <button class="btn primary" data-testid="open-create" type="button" @click="openCreate">
           登记{{ meta.entity }}
         </button>
+        <button
+          v-if="meta.key === 'profile'"
+          class="btn"
+          data-testid="load-atlas-observation-header"
+          type="button"
+          @click="loadAtlasObservation()"
+        >
+          载入生产图册观测
+        </button>
         <button class="btn" data-testid="export" type="button" @click="exportRows">
           导出{{ meta.name }}清单
         </button>
@@ -51,6 +60,8 @@
       </div>
     </div>
 
+    <RetestChecklistPanel v-if="meta.key === 'baseline'" />
+
     <p class="status-legend">
       <span v-for="item in statusSummary" :key="item.status" class="legend-item">
         {{ item.status }}：{{ item.count }}
@@ -75,9 +86,16 @@
         </tr>
       </thead>
       <tbody>
-        <tr v-for="row in rows" :key="String(row.id)" :data-testid="`row-${row.id}`" :data-status="String(row.status)">
+        <tr v-for="row in rows" :key="String(row.id)" :data-testid="`row-${row.id}`" :data-status="String(row.status)" :data-round="String(row['观察轮次'] ?? '')">
           <td v-for="column in meta.fields" :key="column">{{ row[column] ?? '-' }}</td>
-          <td>{{ row.status }}</td>
+          <td class="status-cell">
+            <span class="status-text" :data-testid="`row-status-${row.id}`">{{ row.status }}</span>
+            <span
+              v-if="row['撤回标记']"
+              class="withdraw-flag"
+              :data-testid="`withdraw-flag-${row.id}`"
+            >{{ row['撤回标记'] }}</span>
+          </td>
           <td class="row-actions">
             <button
               v-for="action in meta.actions"
@@ -109,6 +127,13 @@
     <div v-if="showCreate" class="modal-backdrop" data-testid="create-modal">
       <form class="modal" @submit.prevent="submitCreate">
         <h3>登记{{ meta.entity }}</h3>
+        <div v-if="meta.key === 'profile'" class="atlas-loader" data-testid="atlas-loader">
+          <button class="btn" data-testid="load-atlas-observation" type="button" @click="loadAtlasObservation()">
+            从生产图册载入最新观察观测
+          </button>
+          <span v-if="atlasRoundHint" class="atlas-round-hint" data-testid="atlas-round-hint">{{ atlasRoundHint }}</span>
+          <span v-else class="atlas-round-hint muted">观测来自 /desk.html 点击「查看沿线剖面」后的真实加载</span>
+        </div>
         <label v-for="field in meta.fields" :key="field" class="create-field">
           <span>{{ field }}</span>
           <input v-model="createValues[field]" :data-testid="`create-${field}`" :required="meta.fields.slice(0, 3).includes(field)" />
@@ -124,13 +149,17 @@
 
     <footer class="page-foot">
       <span>共 {{ total }} 条{{ meta.name }}记录</span>
-      <span v-if="errorMessage" class="error-text">{{ errorMessage }}</span>
+      <span class="foot-messages">
+        <span v-if="noticeMessage" class="notice-text" data-testid="action-notice" role="status">{{ noticeMessage }}</span>
+        <span v-if="errorMessage" class="error-text" data-testid="action-error">{{ errorMessage }}</span>
+      </span>
     </footer>
   </section>
 </template>
 
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue'
+import { computed, onMounted, onUnmounted, ref } from 'vue'
+import { useRoute } from 'vue-router'
 
 import {
   createEntry,
@@ -145,21 +174,29 @@ import {
   batchAction as batchActionService,
   resetModule as resetModuleService,
 } from '@/api/local-service'
+import { subscribeEntries } from '@/data/local-store'
+import { getAtlasRound, latestAtlasRound } from '@/atlas/rounds'
+import RetestChecklistPanel from '@/components/RetestChecklistPanel.vue'
 import type { EntryRow } from '@/data/types'
 
 const props = defineProps<{ moduleKey: string }>()
+const route = useRoute()
 const meta = moduleMeta(props.moduleKey)
 const rows = ref<EntryRow[]>([])
 const total = ref(0)
 const errorMessage = ref('')
+const noticeMessage = ref('')
 const filters = ref<Record<string, string>>({})
 const filterFields = meta.fields.slice(0, 3)
 const showCreate = ref(false)
 const creating = ref(false)
 const createValues = ref<Record<string, string>>({})
+const atlasRoundHint = ref('')
 const crossModuleData = ref<{ name: string; count: number }[]>([])
 const aggregationData = ref<Record<string, unknown> | null>(null)
 const anomalies = ref<{ rowId: number; message: string }[]>([])
+
+let unsubscribeEntries: (() => void) | null = null
 
 const flatAggregations = computed(() => {
   if (!aggregationData.value) return {}
@@ -250,15 +287,44 @@ async function resetModule() {
 function openCreate() {
   createValues.value = Object.fromEntries(meta.fields.map((field) => [field, '']))
   errorMessage.value = ''
+  noticeMessage.value = ''
+  atlasRoundHint.value = ''
   showCreate.value = true
+}
+
+// 用一次真正从生产图册（/desk.html 动态加载 profile.js）登记的观察轮次填充剖面登记。
+function loadAtlasObservation(roundId?: string) {
+  errorMessage.value = ''
+  const round = (roundId ? getAtlasRound(roundId) : latestAtlasRound()) ?? latestAtlasRound()
+  if (!round) {
+    errorMessage.value = '尚未读到生产图册观测：请先打开 /desk.html 点击「查看沿线剖面」完成一次加载观测'
+    return
+  }
+  if (!showCreate.value) {
+    createValues.value = Object.fromEntries(meta.fields.map((field) => [field, '']))
+    showCreate.value = true
+  }
+  createValues.value['观察轮次'] = round.roundId
+  if (!createValues.value['剖面名称']) createValues.value['剖面名称'] = `${round.routeName}三段观察剖面`
+  if (!createValues.value['采集时刻']) createValues.value['采集时刻'] = round.loadedAt
+  if (!createValues.value['页面URL']) {
+    createValues.value['页面URL'] = `${window.location.origin}${round.sourcePage}`
+  }
+  if (!createValues.value['生效版本']) createValues.value['生效版本'] = `1.0.${round.sequence}`
+  createValues.value['附注'] = `生产图册观察轮次 ${round.roundId}：${round.segments
+    .map((segment) => `${segment.name}${segment.start}-${segment.finish}米`)
+    .join('；')}`
+  atlasRoundHint.value = `已载入观察轮次 ${round.roundId}（${round.segments.length} 段观测，指纹 ${round.fingerprint}）`
 }
 
 async function submitCreate() {
   creating.value = true
   errorMessage.value = ''
+  noticeMessage.value = ''
   try {
     const result = await createEntry(meta.key, createValues.value)
     if (!result.ok) throw new Error(result.message)
+    noticeMessage.value = result.message
     showCreate.value = false
     await reload()
   } catch (error) {
@@ -270,9 +336,11 @@ async function submitCreate() {
 
 async function runAction(action: string, row: EntryRow) {
   errorMessage.value = ''
+  noticeMessage.value = ''
   try {
     const result = await applyAction(meta.key, Number(row.id), action)
     if (!result.ok) throw new Error(result.message)
+    noticeMessage.value = result.message
     await reload()
   } catch (error) {
     errorMessage.value = error instanceof Error ? error.message : '操作失败'
@@ -319,7 +387,25 @@ async function reload() {
   }
 }
 
-onMounted(reload)
+onMounted(() => {
+  void reload()
+  // 跨窗口并发办理后（另一窗口的剖面/捆包动作、撤回联动）实时刷新本列表。
+  unsubscribeEntries = subscribeEntries(() => {
+    void reload()
+  })
+  // 从生产图册“带本轮观测去确认”跳转过来时，自动载入对应轮次。
+  if (props.moduleKey === 'profile') {
+    const roundRef = route.query.round
+    if (typeof roundRef === 'string' && roundRef.trim()) {
+      loadAtlasObservation(roundRef.trim())
+    }
+  }
+})
+
+onUnmounted(() => {
+  unsubscribeEntries?.()
+  unsubscribeEntries = null
+})
 </script>
 
 <style scoped>
@@ -366,5 +452,54 @@ onMounted(reload)
 }
 .page-actions button {
   margin-right: 6px;
+}
+.status-cell {
+  white-space: normal;
+}
+.status-text {
+  font-weight: 600;
+}
+.withdraw-flag {
+  display: block;
+  margin-top: 4px;
+  font-size: 12px;
+  color: #b42318;
+  background: #fdeceb;
+  border: 1px solid #f3c2bd;
+  border-radius: 4px;
+  padding: 2px 8px;
+  width: fit-content;
+  max-width: 100%;
+}
+.foot-messages {
+  display: inline-flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 4px;
+}
+.notice-text {
+  color: #166534;
+  font-size: 12px;
+  max-width: 640px;
+  text-align: right;
+}
+.atlas-loader {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+  background: #eef6f0;
+  border: 1px solid #b9d6c2;
+  border-radius: 8px;
+  padding: 10px 12px;
+  margin-bottom: 12px;
+}
+.atlas-round-hint {
+  font-size: 12px;
+  color: #163e32;
+  line-height: 1.6;
+}
+.atlas-round-hint.muted {
+  color: #50665e;
 }
 </style>
